@@ -351,12 +351,34 @@ class ValidationSourceOutputGenerator(AutomaticSourceOutputGenerator):
                 enum_value_validate += self.writeIndent(indent)
                 enum_value_validate += f'case {cur_value.name}:\n'
                 if cur_value.ext_name and cur_value.ext_name != checked_extension and not self.isCoreExtensionName(cur_value.ext_name):
+                    # Aliased XrStructureType values share the same numeric
+                    # enum value, so any one of the alias-introducing
+                    # extensions also satisfies the dependency. Without
+                    # this, e.g. an app enabling only XR_KHR_vulkan_enable2
+                    # and passing XrGraphicsBindingVulkan2KHR (whose
+                    # XR_TYPE_GRAPHICS_BINDING_VULKAN2_KHR is `=
+                    # XR_TYPE_GRAPHICS_BINDING_VULKAN_KHR`) would
+                    # incorrectly fail this check because the canonical
+                    # value is owned by XR_KHR_vulkan_enable (V1).
+                    accepted_exts = [cur_value.ext_name]
+                    for other in enum_tuple.values:
+                        if (
+                            other.alias == cur_value.name and other.ext_name and
+                            other.ext_name != checked_extension and
+                            not self.isCoreExtensionName(other.ext_name) and
+                            other.ext_name not in accepted_exts
+                        ):
+                            accepted_exts.append(other.ext_name)
+                    ext_disjunction = ' or '.join(f'\\"{e}\\"' for e in accepted_exts)
                     indent += 1
                     enum_value_validate += self.writeIndent(indent)
-                    enum_value_validate += '// Enum value %s requires extension %s, so check that it is enabled\n' % (
-                        cur_value.name, cur_value.ext_name)
+                    enum_value_validate += '// Enum value %s requires extension(s) %s, so check that at least one is enabled\n' % (
+                        cur_value.name, ', '.join(accepted_exts))
                     enum_value_validate += self.writeIndent(indent)
-                    enum_value_validate += 'if (nullptr != instance_info && !ExtensionEnabled(instance_info->enabled_extensions, "%s")) {\n' % cur_value.ext_name
+                    enum_value_validate += 'if (nullptr != instance_info'
+                    for ext in accepted_exts:
+                        enum_value_validate += ' && !ExtensionEnabled(instance_info->enabled_extensions, "%s")' % ext
+                    enum_value_validate += ') {\n'
                     indent += 1
                     enum_value_validate += self.writeIndent(indent)
                     enum_value_validate += 'std::string vuid = "VUID-";\n'
@@ -374,7 +396,7 @@ class ValidationSourceOutputGenerator(AutomaticSourceOutputGenerator):
                     enum_value_validate += self.writeIndent(indent)
                     enum_value_validate += 'error_str += " being used, which requires extension ";\n'
                     enum_value_validate += self.writeIndent(indent)
-                    enum_value_validate += f'error_str += " \\"{cur_value.ext_name}\\" to be enabled, but it is not enabled";\n'
+                    enum_value_validate += f'error_str += " {ext_disjunction} to be enabled, but it is not enabled";\n'
                     enum_value_validate += self.writeIndent(indent)
                     enum_value_validate += 'CoreValidLogMessage(instance_info, vuid,\n'
                     enum_value_validate += self.writeIndent(indent)
@@ -2022,15 +2044,30 @@ class ValidationSourceOutputGenerator(AutomaticSourceOutputGenerator):
                     struct_check += self.writeIndent(indent)
                     struct_check += f'const {child}* new_value = reinterpret_cast<const {child}*>(value);\n'
                     if child_struct and child_struct.ext_name and not self.isCoreExtensionName(child_struct.ext_name):
+                        # Aliased child structs share the canonical's
+                        # XrStructureType, so any alias-introducing
+                        # extension also satisfies the dependency. See
+                        # the enum-value comment above for the V2 binding
+                        # case that motivated this.
+                        accepted_exts = [child_struct.ext_name]
+                        for alias_name, target_name in self.aliases.items():
+                            if target_name == child:
+                                ext = self.alias_ext_names.get(alias_name)
+                                if ext and ext != child_struct.ext_name and not self.isCoreExtensionName(ext) and ext not in accepted_exts:
+                                    accepted_exts.append(ext)
+                        ext_disjunction = ' or '.join(f'\\"{e}\\"' for e in accepted_exts)
                         struct_check += self.writeIndent(indent)
-                        struct_check += 'if (nullptr != instance_info && !ExtensionEnabled(instance_info->enabled_extensions, "%s")) {\n' % child_struct.ext_name
+                        struct_check += 'if (nullptr != instance_info'
+                        for ext in accepted_exts:
+                            struct_check += ' && !ExtensionEnabled(instance_info->enabled_extensions, "%s")' % ext
+                        struct_check += ') {\n'
                         indent += 1
                         struct_check += self.writeIndent(indent)
                         struct_check += f'std::string error_str = "{xr_struct.name} being used with child struct type ";\n'
                         struct_check += self.writeIndent(indent)
                         struct_check += f'error_str += "\\"{self.genXrStructureType(child)}\\"";\n'
                         struct_check += self.writeIndent(indent)
-                        struct_check += f'error_str += " which requires extension \\"{child_struct.ext_name}\\" to be enabled, but it is not enabled";\n'
+                        struct_check += f'error_str += " which requires extension {ext_disjunction} to be enabled, but it is not enabled";\n'
                         struct_check += self.writeIndent(indent)
                         struct_check += f'CoreValidLogMessage(instance_info, "VUID-{xr_struct.name}-type-type",\n'
                         struct_check += self.writeIndent(indent)
