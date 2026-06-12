@@ -490,6 +490,12 @@ class AutomaticSourceOutputGenerator(OutputGenerator):
         self.api_states = []
         # A mapping of all aliases
         self.aliases = {}
+        # A mapping of struct/enum-value alias names to the extension that
+        # introduces them. The aliased entity's own ext_name records only
+        # the canonical (V1) extension; without this, aliased structs
+        # (e.g. XrSwapchainImageVulkan2KHR introduced by
+        # XR_KHR_vulkan_enable2) lose their owning extension.
+        self.alias_ext_names = {}
         # Max lengths for various items
         self.max_extension_name_length = 32
         self.max_structure_type_length = 32
@@ -903,6 +909,13 @@ class AutomaticSourceOutputGenerator(OutputGenerator):
         # Skip aliases
         if alias:
             self.aliases[type_name] = alias
+            # Capture the alias's own owning extension. The full
+            # StructUnionData entry is dropped on the early-return below
+            # (only the canonical struct ends up in self.api_structures),
+            # so without this lookup we cannot tell that, say,
+            # XrSwapchainImageVulkan2KHR was introduced by
+            # XR_KHR_vulkan_enable2 rather than by XR_KHR_vulkan_enable.
+            self.alias_ext_names[type_name] = self.currentExtension
             return
 
         type_elem = type_info.elem
