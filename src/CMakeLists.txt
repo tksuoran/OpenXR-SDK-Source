@@ -128,12 +128,28 @@ if(NOT EGL_INCOMPATIBLE)
 endif()
 
 if(NOT VULKAN_INCOMPATIBLE)
-    # Find the Vulkan headers
-    find_package(Vulkan)
+    # Find the Vulkan headers.
+    #
+    # A parent project that vendors Vulkan-Headers itself (e.g. via
+    # FetchContent/CPM) can point us at those headers instead of an installed
+    # Vulkan SDK by setting OPENXR_VULKAN_INCLUDE_DIR. Only the headers are
+    # needed for the loader and the API layers - nothing here links
+    # vulkan-1 - so find_package(Vulkan) would otherwise force a dependency
+    # on a system SDK whose version is unrelated to the headers the rest of
+    # the parent build compiles against. It also avoids find_package(Vulkan)
+    # silently reusing a stale cached Vulkan_INCLUDE_DIR that points at an
+    # SDK version since removed from disk.
+    if(OPENXR_VULKAN_INCLUDE_DIR)
+        set(Vulkan_FOUND TRUE)
+        set(Vulkan_INCLUDE_DIR "${OPENXR_VULKAN_INCLUDE_DIR}")
+        set(Vulkan_INCLUDE_DIRS "${OPENXR_VULKAN_INCLUDE_DIR}")
+    else()
+        find_package(Vulkan)
+    endif()
     if(Vulkan_FOUND)
         set(XR_USE_GRAPHICS_API_VULKAN TRUE)
         add_definitions(-DXR_USE_GRAPHICS_API_VULKAN)
-        message(STATUS "Enabling Vulkan support")
+        message(STATUS "Enabling Vulkan support (headers: ${Vulkan_INCLUDE_DIRS})")
     elseif(BUILD_ALL_EXTENSIONS)
         message(FATAL_ERROR "Vulkan headers not found")
     endif()
